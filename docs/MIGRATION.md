@@ -122,11 +122,18 @@ article's own language and emits no alternates.
 
 ## Outstanding, and linked from every page
 
-`/about`, `/faq`, `/terms` and `/privacy` were step 1 of this plan and were
-skipped — the footer linked to all four, so until now every page carried four
-dead links. The footer has been trimmed to pages that exist and those links go
-back when the pages land. `nuxt.config` already has their prerender rules
-waiting, and a production build would currently fail on them.
+`/about`, `/faq`, `/terms`, `/privacy`, `/cookies`, `/contact`, `/help`,
+`/team`, `/careers` and `/news` were step 1 of this plan and were skipped — the
+footer linked to four of them, so every page carried four dead links until the
+footer was trimmed. They go back when the pages land.
+
+`nuxt.config` has prerender rules waiting for them. Those are glob patterns, so
+a build does **not** fail on the missing routes — verified. The rules simply
+match nothing until the pages exist.
+
+`/rates/history` is also outstanding: the API endpoint exists
+(`GET /api/v1/rates/history`) but the page does not, so a URL the old site
+publishes and links to from `/rates` currently has no equivalent.
 
 `/travel` was in the header for the same reason and has been removed until
 step 7.
