@@ -52,6 +52,7 @@ class ImportLegacyRates extends Command
         $history = $this->importHistory($legacy);
         $toggles = $this->importFeatureToggles($legacy);
         $mortgages = $this->importMortgageOffers($legacy);
+        $destinations = $this->importTourismDestinations($legacy);
 
         $this->newLine();
         $this->table(['Table', 'Rows written'], [
@@ -62,6 +63,7 @@ class ImportLegacyRates extends Command
             ['currency_rate_history', $history],
             ['feature_toggles', $toggles],
             ['mortgage_offers', $mortgages],
+            ['tourism_destinations', $destinations],
         ]);
 
         return self::SUCCESS;
@@ -273,6 +275,65 @@ class ImportLegacyRates extends Command
             });
 
         return $written;
+    }
+
+    /**
+     * Which countries each agency will quote for, plus the lead filters and
+     * Telegram link that decide whether they can be reached at all.
+     *
+     * A chat id is an identifier for a business account, not a person, and it
+     * is what makes an agency reachable - without it the partner matching
+     * would find nobody and every request would be refused.
+     */
+    private function importTourismDestinations($legacy): int
+    {
+        [$organizations] = $this->identityMaps($legacy);
+
+        // The reachability and lead-filter columns live on the organization.
+        foreach ($legacy->table('organizations')->get() as $row) {
+            $id = $organizations[$row->id] ?? null;
+
+            if ($id === null) {
+                continue;
+            }
+
+            DB::table('organizations')->where('id', $id)->update([
+                'min_lead_budget_amd' => $row->min_lead_budget_amd ?? null,
+                'min_lead_party_size' => $row->min_lead_party_size ?? null,
+                'telegram_chat_id' => $row->telegram_chat_id ?? null,
+            ]);
+        }
+
+        $rows = $legacy->table('tourism_destinations')->get()->map(function ($row) use ($organizations) {
+            $id = $organizations[$row->organization_id] ?? null;
+
+            if ($id === null) {
+                return null;
+            }
+
+            return [
+                'organization_id' => $id,
+                'country_code' => strtoupper($row->country_code),
+                // The legacy table also had a paused_until; a date in the past
+                // meant the pause had lapsed, so it is folded into the flag.
+                'is_paused' => (bool) $row->is_paused
+                    && ($row->paused_until === null || $row->paused_until > now()->toDateTimeString()),
+                'created_at' => $row->created_at,
+                'updated_at' => $row->updated_at,
+            ];
+        })->filter()->values()->all();
+
+        if ($rows === []) {
+            return 0;
+        }
+
+        DB::table('tourism_destinations')->upsert(
+            $rows,
+            ['organization_id', 'country_code'],
+            ['is_paused', 'updated_at'],
+        );
+
+        return count($rows);
     }
 
     /** Which product pages are switched on. Reference data, no personal data. */

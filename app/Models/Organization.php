@@ -49,6 +49,20 @@ class Organization extends Model
         return $this->hasMany(Review::class);
     }
 
+    public function tourismDestinations(): HasMany
+    {
+        return $this->hasMany(TourismDestination::class);
+    }
+
+    /**
+     * Staff accounts. An organization with one can be reached through the
+     * dashboard even with no Telegram connection - see TravelPartnerMatching.
+     */
+    public function users(): HasMany
+    {
+        return $this->hasMany(User::class);
+    }
+
     /**
      * Count and average rating in one pass.
      *

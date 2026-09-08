@@ -40,7 +40,9 @@ first import to write.
 5. ~~Articles~~ — done
 6. ~~Banks and mortgages~~ — done (mortgages fully; the other product
    categories are placeholder pages, as they are on the old site) — hub, categories, calculator
-7. Travel — hero, wizard, submission, offers, partner response
+7. Travel — **traveller's side done** (hero, wizard, submission, status).
+   Partner side outstanding: fan-out delivery, response pages, offers,
+   compare, select, suggestions, destination alerts, voice fill
 8. Exchange marketplace
 9. Auto insurance
 10. Accounts — login, OAuth, verification, rate alerts, API keys
@@ -147,6 +149,31 @@ There is now one ranker, in the API. The frontend sends a scenario and draws
 what comes back. The "best per organization" rule was the good half of the
 duplicate and is kept, on by default and switchable off for a partner
 integration that wants every variant.
+
+## Guest access, without signed URLs
+
+The old application minted a fresh signed URL for each link a guest was sent.
+That works when the pages and the signer are one application; with a separate
+frontend the signature would have to cover a URL the API does not own.
+
+`quote_requests.access_token` replaces it: unguessable, scoped to one request,
+issued once on the submission response and never returned by any other
+endpoint. It is the same guarantee and, unlike a signature, it can be revoked.
+Compared with `hash_equals`, and a wrong token gets a 404 rather than a 403 —
+telling somebody a request exists but is not theirs is more than they need.
+
+## The travel marketplace has one agency, and it is the fixture
+
+`test-travel-agency` is the only `tourism` organization in the live database,
+and its nine destinations are the only ones anyone serves. Its reachability
+comes from a staff account, which the import does not copy (personal data), so
+in `findex_new` no destination is served at all and every travel request is
+correctly refused with `NO_PARTNERS_FOR_DESTINATION`.
+
+That is the right behaviour for the data, and it means the travel flow cannot
+be verified against production data — the tests supply their own agencies.
+Before travel goes live, real agencies need destinations and a Telegram chat
+id or a staff account, and the fixture needs deactivating.
 
 ## Data quality noted, not fixed
 
