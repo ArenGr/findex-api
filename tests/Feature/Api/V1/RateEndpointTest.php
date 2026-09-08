@@ -37,18 +37,22 @@ class RateEndpointTest extends TestCase
             ->assertJsonPath('data.0.buy_rate', '380.0000')
             ->assertJsonPath('data.0.sell_rate', '385.0000')
             ->assertJsonPath('meta.currency', 'USD')
-            ->assertJsonPath('meta.count', 1);
+            ->assertJsonPath('pagination.total', 1);
     }
 
     /**
      * The contract is the point of the Resource layer - a column added to the
      * table must not silently join the response.
+     *
+     * Checked on an endpoint that returns the plain rate shape. The board adds
+     * fields that only mean anything in the context of a whole board; its own
+     * contract is asserted in RateBoardTest.
      */
     public function test_the_response_exposes_only_the_published_fields(): void
     {
         CurrencyRate::factory()->create(['currency_id' => $this->usd->id]);
 
-        $rate = $this->getJson('/api/v1/rates?currency=USD')->json('data.0');
+        $rate = $this->getJson('/api/v1/rates/USD')->json('data.rates.0');
 
         $this->assertSame([
             'organization', 'currency', 'rate_type',
@@ -69,7 +73,7 @@ class RateEndpointTest extends TestCase
 
         $this->getJson('/api/v1/rates?currency=USD')
             ->assertOk()
-            ->assertJsonPath('meta.count', 0);
+            ->assertJsonPath('pagination.total', 0);
     }
 
     public function test_it_only_offers_rate_types_that_have_rows(): void
@@ -112,12 +116,26 @@ class RateEndpointTest extends TestCase
             ->assertJsonPath('code', 'CURRENCY_NOT_FOUND');
     }
 
-    public function test_an_unknown_rate_type_is_a_404_that_names_the_valid_ones(): void
+    /**
+     * A rate type is a closed set this API defines, so an unknown one is
+     * invalid input rather than a missing resource - 422 against the named
+     * field, and the message lists what would have worked. See ApiController
+     * for the 404-versus-422 rule.
+     */
+    public function test_an_unknown_rate_type_is_a_validation_error_that_names_the_valid_ones(): void
     {
-        $this->getJson('/api/v1/rates?currency=USD&type=bogus')
-            ->assertNotFound()
-            ->assertJsonPath('code', 'RATE_TYPE_NOT_FOUND')
-            ->assertJsonFragment(['code' => 'RATE_TYPE_NOT_FOUND']);
+        $response = $this->getJson('/api/v1/rates?currency=USD&type=bogus')
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('type');
+
+        $this->assertStringContainsString('cash', $response->json('errors.type.0'));
+    }
+
+    /** Every endpoint answers the same way, not just the board. */
+    public function test_the_landing_endpoint_rejects_an_unknown_rate_type_the_same_way(): void
+    {
+        $this->getJson('/api/v1/rates/USD?type=bogus')->assertStatus(422)->assertJsonValidationErrors('type');
+        $this->getJson('/api/v1/rates/best?currency=USD&type=bogus')->assertStatus(422)->assertJsonValidationErrors('type');
     }
 
     public function test_the_landing_endpoint_returns_the_whole_page_in_one_request(): void

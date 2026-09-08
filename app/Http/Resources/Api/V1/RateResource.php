@@ -3,6 +3,7 @@
 namespace App\Http\Resources\Api\V1;
 
 use App\Models\CurrencyRate;
+use App\Support\Decimal;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -38,9 +39,8 @@ class RateResource extends JsonResource
             // derived from. round() alone would emit "5" next to "367.0000",
             // and a client formatting the three together would show one of
             // them differently for no reason a reader could explain.
-            'spread' => number_format(
-                (float) $this->resource->sell_rate - (float) $this->resource->buy_rate,
-                4, '.', ''
+            'spread' => Decimal::rate(
+                (float) $this->resource->sell_rate - (float) $this->resource->buy_rate
             ),
 
             'source_url' => $this->resource->source_url,

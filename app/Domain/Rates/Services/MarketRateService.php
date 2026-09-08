@@ -6,6 +6,7 @@ use App\Enums\RateType;
 use App\Models\Currency;
 use App\Models\CurrencyRate;
 use App\Models\CurrencyRateHistory;
+use App\Support\Decimal;
 use Illuminate\Support\Collection;
 
 /**
@@ -39,7 +40,7 @@ class MarketRateService
     }
 
     /**
-     * @return array{organizations: int, average_buy: ?float, average_sell: ?float, spread: ?float}
+     * @return array{organizations: int, average_buy: ?string, average_sell: ?string, spread: ?string}
      */
     public function average(Currency $currency, RateType $type): array
     {
@@ -49,14 +50,16 @@ class MarketRateService
             return ['organizations' => 0, 'average_buy' => null, 'average_sell' => null, 'spread' => null];
         }
 
-        $buy = round($rates->avg(fn (CurrencyRate $rate) => (float) $rate->buy_rate), 4);
-        $sell = round($rates->avg(fn (CurrencyRate $rate) => (float) $rate->sell_rate), 4);
+        $buy = $rates->avg(fn (CurrencyRate $rate) => (float) $rate->buy_rate);
+        $sell = $rates->avg(fn (CurrencyRate $rate) => (float) $rate->sell_rate);
 
+        // Strings at the rate scale, like every other rate figure - see
+        // App\Support\Decimal.
         return [
             'organizations' => $rates->count(),
-            'average_buy' => $buy,
-            'average_sell' => $sell,
-            'spread' => round($sell - $buy, 4),
+            'average_buy' => Decimal::rate($buy),
+            'average_sell' => Decimal::rate($sell),
+            'spread' => Decimal::rate($sell - $buy),
         ];
     }
 
@@ -81,8 +84,8 @@ class MarketRateService
             ->groupBy(fn (CurrencyRateHistory $row) => $row->recorded_at->toDateString())
             ->map(fn (Collection $rows, string $date) => [
                 'date' => $date,
-                'buy' => round($rows->avg(fn ($row) => (float) $row->buy_rate), 4),
-                'sell' => round($rows->avg(fn ($row) => (float) $row->sell_rate), 4),
+                'buy' => Decimal::rate($rows->avg(fn ($row) => (float) $row->buy_rate)),
+                'sell' => Decimal::rate($rows->avg(fn ($row) => (float) $row->sell_rate)),
                 'organizations' => $rows->pluck('organization_id')->unique()->count(),
             ])
             ->values();

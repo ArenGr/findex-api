@@ -47,6 +47,7 @@ class ImportLegacyRates extends Command
 
         $currencies = $this->importCurrencies($legacy);
         $organizations = $this->importOrganizations($legacy);
+        $branches = $this->importBranches($legacy);
         $rates = $this->importRates($legacy);
         $history = $this->importHistory($legacy);
 
@@ -54,6 +55,7 @@ class ImportLegacyRates extends Command
         $this->table(['Table', 'Rows written'], [
             ['currencies', $currencies],
             ['organizations', $organizations],
+            ['branches', $branches],
             ['currency_rates', $rates],
             ['currency_rate_history', $history],
         ]);
@@ -110,6 +112,50 @@ class ImportLegacyRates extends Command
             'name', 'type', 'website', 'logo',
             'description_hy', 'description_en', 'description_ru',
             'country_code', 'is_active', 'updated_at',
+        ]);
+
+        return count($rows);
+    }
+
+    /**
+     * Branches carry no personal data - they are addresses of public counters -
+     * so they come across whole, same as the reference tables above.
+     *
+     * Matched on organization plus name rather than on the legacy id, for the
+     * same reason the identity maps exist: the ids do not line up and quietly
+     * would not the first time a row is added on one side only.
+     */
+    private function importBranches($legacy): int
+    {
+        [$organizations] = $this->identityMaps($legacy);
+
+        $rows = $legacy->table('branches')->get()->map(function ($row) use ($organizations) {
+            $organizationId = $organizations[$row->organization_id] ?? null;
+
+            if ($organizationId === null) {
+                return null;
+            }
+
+            return [
+                'organization_id' => $organizationId,
+                'name' => $row->name,
+                'address' => $row->address,
+                'city' => $row->city,
+                'latitude' => $row->latitude ?? null,
+                'longitude' => $row->longitude ?? null,
+                'is_active' => (bool) $row->is_active,
+                'opening_hours' => $row->opening_hours ?? null,
+                'created_at' => $row->created_at,
+                'updated_at' => $row->updated_at,
+            ];
+        })->filter()->values()->all();
+
+        if ($rows === []) {
+            return 0;
+        }
+
+        DB::table('branches')->upsert($rows, ['organization_id', 'name'], [
+            'address', 'city', 'latitude', 'longitude', 'is_active', 'opening_hours', 'updated_at',
         ]);
 
         return count($rows);

@@ -71,7 +71,26 @@ class RateQuery
             ->values();
     }
 
-    /** The central bank's published reference rate, shown as context. */
+    /**
+     * The first type with data that is not the one already selected.
+     *
+     * Used to offer a way forward from an empty board rather than a bare
+     * "nothing found" - the coverage is uneven enough that landing on an empty
+     * combination is a normal thing to do, not a mistake.
+     */
+    public function suggestedType(Currency $currency, RateType $selected): ?RateType
+    {
+        return $this->availableTypes($currency)
+            ->first(fn (RateType $type) => $type !== $selected);
+    }
+
+    /**
+     * The central bank's published reference rate, shown as context.
+     *
+     * Several scrapers publish it, so this takes the most recently read one.
+     * Buy and sell are identical on these rows, which is why one figure is
+     * enough.
+     */
     public function centralBankRate(Currency $currency): ?CurrencyRate
     {
         return CurrencyRate::query()
@@ -79,6 +98,7 @@ class RateQuery
             ->where('currency_id', $currency->id)
             ->where('rate_type', RateType::CENTRAL_BANK)
             ->fromActiveOrganizations()
+            ->latest('scraped_at')
             ->first();
     }
 

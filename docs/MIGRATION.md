@@ -34,7 +34,7 @@ first import to write.
 
 1. ~~Foundations~~ — done
 2. ~~Rates: `/rates/{currency}`~~ — done, the reference implementation
-3. Rates: `/rates` board and the home widget
+3. ~~Rates: `/rates` board~~ — done. Home widget still to do.
 4. Organizations — directory, profile, branches, reviews, compare
 5. Articles
 6. Banks and mortgages — hub, categories, calculator
@@ -76,3 +76,22 @@ stays on the backend at the same path so existing embed codes keep working.
 - Legacy rate history hangs off `currency_rate_id`, so deleting a rate row takes
   its history with it. The new table carries organization, currency and type on
   each row instead.
+- `(organization_id, name)` is **not** unique on branches — the legacy data has
+  one organization with two branches of the same name at different addresses.
+  `(organization_id, name, address)` is unique across all 299 rows and is the
+  key the new schema and the import use.
+
+## Data quality noted, not fixed
+
+The old project is read-only, so these are recorded rather than corrected. They
+carry over into the new database through the import and should be cleaned up on
+the old side, or during a later import pass:
+
+- `branches.city` contains non-city values — `Regions`, `Gegharquniq`, `Lori`,
+  `Shirak`, `Kotayq`, `Syuniq`, `Tavush` are provinces, not cities — plus one
+  lowercase `gavar` and one Armenian-script `ք. Վանաձոր` that duplicates a
+  Latin-script entry. 47 entries in a filter that should have far fewer.
+- No exchange-office organization currently carries a currency rate, so the
+  market filter has only one value behind it. That is correct behaviour from
+  correct data, but it means the bank/exchange split is untested against
+  production data.

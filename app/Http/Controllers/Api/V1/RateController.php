@@ -3,10 +3,15 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Domain\Rates\Data\RateIntent;
-use App\Domain\Rates\Data\RateSort;
 use App\Domain\Rates\Services\MarketRateService;
+use App\Domain\Rates\Services\RateBoardQuery;
+use App\Domain\Rates\Services\RateFilterOptions;
 use App\Domain\Rates\Services\RateQuery;
+use App\Domain\Rates\Services\RateRanking;
+use App\Http\Requests\Api\V1\RateBoardRequest;
+use App\Http\Resources\Api\V1\BoardRateResource;
 use App\Http\Resources\Api\V1\RateResource;
+use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -15,36 +20,93 @@ class RateController extends ApiController
     public function __construct(
         private readonly RateQuery $rates,
         private readonly MarketRateService $market,
+        private readonly RateBoardQuery $board,
+        private readonly RateRanking $ranking,
+        private readonly RateFilterOptions $filterOptions,
     ) {}
 
     /**
-     * The board for one currency and transaction type.
+     * The rate board.
      *
-     * GET /api/v1/rates?currency=USD&type=cash&intent=sell&sort=best
+     * GET /api/v1/rates?currency=USD&type=cash&intent=sell&sort=best&city=Yerevan
+     *
+     * Returns every matching rate ranked against the whole market, then pages
+     * it. Ranking before paging is the point: the badge, the market summary
+     * and the savings figure all claim to be about the market, and would
+     * quietly become claims about ten rows if the database did the paging.
      */
-    public function index(Request $request): JsonResponse
+    public function index(RateBoardRequest $request): JsonResponse
     {
         $currency = $this->currency((string) $request->query('currency', 'USD'));
         $type = $this->rateType($request);
-        $intent = RateIntent::fromRequest($request->query('intent'));
-        $sort = RateSort::fromRequest($request->query('sort'));
+        $filters = $request->filters($currency, $type);
 
-        $rates = $this->rates->forCurrency($currency, $type, $intent, $sort);
+        $rates = $this->board->get($filters);
+        $market = $this->ranking->apply($rates, $filters->intent, $filters->amount);
+
+        $perPage = (int) $request->query('per_page', RateBoardRequest::PER_PAGE);
+        $page = max(1, (int) $request->query('page', 1));
+        $paged = $rates->forPage($page, $perPage)->values();
 
         return response()->json([
-            'data' => RateResource::collection($rates)->resolve(),
+            'data' => $paged
+                ->map(fn ($rate) => (new BoardRateResource($rate, $filters->intent, $filters->amount, $this->ranking))->resolve())
+                ->all(),
+
             'meta' => [
                 'currency' => $currency->code,
                 'rate_type' => $type->value,
-                'intent' => $intent->value,
-                'sort' => $sort->value,
-                'count' => $rates->count(),
-                // Only the types with rows behind them for this currency, so a
-                // client never renders a filter that leads nowhere.
+                'intent' => $filters->intent->value,
+                'sort' => $filters->sort->value,
+                'direction' => $filters->direction->value,
+                'amount' => Decimal::money($filters->amount),
+                'is_narrowed' => $filters->isNarrowed(),
+
+                // What the board says about the market, computed over every
+                // matching row rather than the page above.
+                'market' => $market->toArray(),
+
                 'available_rate_types' => $this->rates->availableTypes($currency)
                     ->map(fn ($rateType) => $rateType->value)->all(),
+
+                // Somewhere to go when this combination has no rows, so an
+                // empty result is never a dead end.
+                'suggested_rate_type' => $this->rates->suggestedType($currency, $type)?->value,
+
+                // The official reference rate, kept out of the board itself -
+                // it is not a counter anyone can walk up to.
+                'central_bank' => ($reference = $this->rates->centralBankRate($currency))
+                    ? (new RateResource($reference))->resolve()
+                    : null,
+
+                'updated_at' => $rates->max(fn ($rate) => $rate->scraped_at)?->toIso8601String(),
+            ],
+
+            'pagination' => [
+                'page' => $page,
+                'per_page' => $perPage,
+                'total' => $rates->count(),
+                'last_page' => max(1, (int) ceil($rates->count() / $perPage)),
             ],
         ]);
+    }
+
+    /**
+     * What the board can be narrowed by.
+     *
+     * GET /api/v1/rates/filters?currency=USD
+     *
+     * Its own endpoint rather than folded into the board above: these lists
+     * are the same for every visitor whatever they filtered by, they change
+     * daily at most, and a client building the controls needs exactly this and
+     * nothing else.
+     */
+    public function filters(Request $request): JsonResponse
+    {
+        $code = $request->query('currency');
+        $currency = $code === null ? null : $this->currency((string) $code);
+
+        return response()->json(['data' => $this->filterOptions->forCurrency($currency)]);
     }
 
     /**

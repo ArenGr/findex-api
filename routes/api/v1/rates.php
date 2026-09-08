@@ -15,6 +15,10 @@ Route::get('/rates/best', [MarketController::class, 'best'])->name('rates.best')
 Route::get('/rates/average', [MarketController::class, 'average'])->name('rates.average');
 Route::get('/rates/history', [MarketController::class, 'history'])->name('rates.history');
 
+// What the board can be narrowed by. Separate from the board itself because
+// it changes daily at most and is identical for every visitor.
+Route::get('/rates/filters', [RateController::class, 'filters'])->name('rates.filters');
+
 // Constrained to three letters so it cannot become a catch-all for anything
 // else added under /rates later.
 Route::get('/rates/{code}', [RateController::class, 'show'])

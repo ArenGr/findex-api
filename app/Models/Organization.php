@@ -39,6 +39,11 @@ class Organization extends Model
         return $this->hasMany(CurrencyRate::class);
     }
 
+    public function branches(): HasMany
+    {
+        return $this->hasMany(Branch::class);
+    }
+
     #[Scope]
     protected function active(Builder $query): void
     {
