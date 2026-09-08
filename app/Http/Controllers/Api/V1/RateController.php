@@ -6,6 +6,7 @@ use App\Domain\Rates\Data\RateIntent;
 use App\Domain\Rates\Services\MarketRateService;
 use App\Domain\Rates\Services\RateBoardQuery;
 use App\Domain\Rates\Services\RateFilterOptions;
+use App\Domain\Rates\Services\RateHighlights;
 use App\Domain\Rates\Services\RateQuery;
 use App\Domain\Rates\Services\RateRanking;
 use App\Http\Requests\Api\V1\RateBoardRequest;
@@ -23,6 +24,7 @@ class RateController extends ApiController
         private readonly RateBoardQuery $board,
         private readonly RateRanking $ranking,
         private readonly RateFilterOptions $filterOptions,
+        private readonly RateHighlights $highlights,
     ) {}
 
     /**
@@ -87,6 +89,48 @@ class RateController extends ApiController
                 'per_page' => $perPage,
                 'total' => $rates->count(),
                 'last_page' => max(1, (int) ceil($rates->count() / $perPage)),
+            ],
+        ]);
+    }
+
+    /**
+     * The best few rates for the leading currencies.
+     *
+     * GET /api/v1/rates/highlights?intent=buy&currencies=3&limit=5
+     *
+     * A teaser: enough to answer "what are the rates today" at a glance, with
+     * the full board one link away. The home page is the obvious caller, but
+     * a mobile opening screen and a bot answering the same question want the
+     * same thing, so it is domain data rather than a page payload.
+     *
+     * The intent defaults to buying foreign currency, which is what the old
+     * home page ranked by. It is a parameter rather than a constant because
+     * the board defaults the other way, and the two should be able to agree
+     * once someone decides which default is right.
+     */
+    public function highlights(Request $request): JsonResponse
+    {
+        $intent = RateIntent::fromRequest($request->query('intent', 'buy'));
+        $currencies = max(1, min(11, (int) $request->query('currencies', RateHighlights::DEFAULT_CURRENCIES)));
+        $limit = max(1, min(20, (int) $request->query('limit', RateHighlights::DEFAULT_LIMIT)));
+
+        $highlights = $this->highlights->build($intent, $currencies, $limit);
+
+        return response()->json([
+            'data' => array_map(fn (array $entry) => [
+                ...$entry,
+                'rates' => array_map(
+                    fn ($rates) => $rates
+                        ->map(fn ($rate) => (new BoardRateResource($rate, $intent, null, $this->ranking))->resolve())
+                        ->all(),
+                    $entry['rates'],
+                ),
+            ], $highlights),
+
+            'meta' => [
+                'intent' => $intent->value,
+                'currencies' => count($highlights),
+                'limit' => $limit,
             ],
         ]);
     }
