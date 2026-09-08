@@ -1,0 +1,262 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Enums\RateType;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Copies reference and rate data out of the legacy database.
+ *
+ * Idempotent: every write is an upsert keyed on the same public identifier the
+ * new schema uses, so this can be re-run after a schema change, after a fresh
+ * legacy scrape, or after a partial failure, without duplicating anything.
+ *
+ * It reads the legacy database over a second connection and never writes to
+ * it. The old application stays the source of truth until cutover.
+ *
+ * Two deliberate transformations happen here rather than in a later cleanup:
+ *
+ *   - RUR becomes RUB. The legacy schema canonicalised the ruble on the
+ *     pre-1998 code; the new one uses ISO. See App\Enums\CurrencyCode.
+ *   - Nothing personal is copied. This command only touches reference data
+ *     and published rates - there is no personal data in its path at all,
+ *     which is why it is the right first import to write.
+ */
+class ImportLegacyRates extends Command
+{
+    protected $signature = 'import:legacy-rates
+                            {--connection=legacy : The connection to read from}
+                            {--history-days=90 : How much rate history to bring across}';
+
+    protected $description = 'Copy currencies, organizations and rates from the legacy Findex database';
+
+    public function handle(): int
+    {
+        $legacy = DB::connection($this->option('connection'));
+
+        try {
+            $legacy->getPdo();
+        } catch (\Throwable $e) {
+            $this->error('Cannot reach the legacy database: '.$e->getMessage());
+            $this->line('Set LEGACY_DB_* in .env - see config/database.php.');
+
+            return self::FAILURE;
+        }
+
+        $currencies = $this->importCurrencies($legacy);
+        $organizations = $this->importOrganizations($legacy);
+        $rates = $this->importRates($legacy);
+        $history = $this->importHistory($legacy);
+
+        $this->newLine();
+        $this->table(['Table', 'Rows written'], [
+            ['currencies', $currencies],
+            ['organizations', $organizations],
+            ['currency_rates', $rates],
+            ['currency_rate_history', $history],
+        ]);
+
+        return self::SUCCESS;
+    }
+
+    private function importCurrencies($legacy): int
+    {
+        $rows = $legacy->table('currencies')->get()->map(fn ($row) => [
+            'code' => $this->canonicalCode($row->code),
+            'name' => $row->name,
+            'symbol' => $row->symbol,
+            'sort_order' => $row->sort_order ?? 0,
+            'is_active' => (bool) $row->is_active,
+            'created_at' => $row->created_at,
+            'updated_at' => $row->updated_at,
+        ])->all();
+
+        if ($rows === []) {
+            return 0;
+        }
+
+        DB::table('currencies')->upsert($rows, ['code'], ['name', 'symbol', 'sort_order', 'is_active', 'updated_at']);
+
+        return count($rows);
+    }
+
+    private function importOrganizations($legacy): int
+    {
+        $rows = $legacy->table('organizations')
+            ->whereNull('deleted_at')
+            ->get()
+            ->map(fn ($row) => [
+                'name' => $row->name,
+                'slug' => $row->slug,
+                'type' => $row->type,
+                'website' => $row->website,
+                'logo' => $row->logo,
+                'description_hy' => $row->description_hy ?? null,
+                'description_en' => $row->description_en ?? null,
+                'description_ru' => $row->description_ru ?? null,
+                'country_code' => $row->country_code ?? 'AM',
+                'is_active' => (bool) $row->is_active,
+                'created_at' => $row->created_at,
+                'updated_at' => $row->updated_at,
+            ])->all();
+
+        if ($rows === []) {
+            return 0;
+        }
+
+        DB::table('organizations')->upsert($rows, ['slug'], [
+            'name', 'type', 'website', 'logo',
+            'description_hy', 'description_en', 'description_ru',
+            'country_code', 'is_active', 'updated_at',
+        ]);
+
+        return count($rows);
+    }
+
+    private function importRates($legacy): int
+    {
+        [$organizations, $currencies] = $this->identityMaps($legacy);
+
+        $rows = [];
+
+        $legacy->table('currency_rates')->orderBy('id')->chunk(500, function ($chunk) use (&$rows, $organizations, $currencies) {
+            foreach ($chunk as $row) {
+                $organizationId = $organizations[$row->organization_id] ?? null;
+                $currencyId = $currencies[$row->currency_id] ?? null;
+
+                // An organization soft-deleted in the legacy database is not
+                // copied, so its rates have nowhere to attach. Skipping is
+                // correct: the rate of an organization nobody can visit is not
+                // a rate.
+                if ($organizationId === null || $currencyId === null) {
+                    continue;
+                }
+
+                $rows[] = [
+                    'organization_id' => $organizationId,
+                    'currency_id' => $currencyId,
+                    'rate_type' => $this->rateType($row->rate_type),
+                    'buy_rate' => $row->buy_rate,
+                    'sell_rate' => $row->sell_rate,
+                    'source_url' => $row->source_url,
+                    'scraped_at' => $row->scraped_at,
+                    'created_at' => $row->created_at,
+                    'updated_at' => $row->updated_at,
+                ];
+            }
+        });
+
+        foreach (array_chunk($rows, 500) as $batch) {
+            DB::table('currency_rates')->upsert(
+                $batch,
+                ['organization_id', 'currency_id', 'rate_type'],
+                ['buy_rate', 'sell_rate', 'source_url', 'scraped_at', 'updated_at'],
+            );
+        }
+
+        return count($rows);
+    }
+
+    /**
+     * The legacy history table hangs off currency_rate_id, so a deleted rate
+     * row takes its whole history with it - a reading that was true at the
+     * time disappears because a current row was cleaned up. The new table
+     * carries organization, currency and type on each row instead, which is
+     * why this has to join back through the legacy rate to find them.
+     */
+    private function importHistory($legacy): int
+    {
+        [$organizations, $currencies] = $this->identityMaps($legacy);
+        $since = now()->subDays((int) $this->option('history-days'));
+        $written = 0;
+
+        $legacy->table('currency_rate_history as h')
+            ->join('currency_rates as r', 'r.id', '=', 'h.currency_rate_id')
+            ->where('h.scraped_at', '>=', $since)
+            ->orderBy('h.id')
+            ->select([
+                'h.buy_rate',
+                'h.sell_rate',
+                'h.scraped_at',
+                'h.created_at',
+                'h.updated_at',
+                'r.organization_id',
+                'r.currency_id',
+                'r.rate_type',
+            ])
+            ->chunk(1000, function ($chunk) use (&$written, $organizations, $currencies) {
+                $rows = [];
+
+                foreach ($chunk as $row) {
+                    $organizationId = $organizations[$row->organization_id] ?? null;
+                    $currencyId = $currencies[$row->currency_id] ?? null;
+
+                    if ($organizationId === null || $currencyId === null) {
+                        continue;
+                    }
+
+                    $rows[] = [
+                        'organization_id' => $organizationId,
+                        'currency_id' => $currencyId,
+                        'rate_type' => $this->rateType($row->rate_type ?? 'cash'),
+                        'buy_rate' => $row->buy_rate,
+                        'sell_rate' => $row->sell_rate,
+                        // scraped_at is when the reading was taken, which is
+                        // what recorded_at means. created_at is when the row
+                        // was written, which is not the same thing.
+                        'recorded_at' => $row->scraped_at,
+                        'created_at' => $row->created_at,
+                        'updated_at' => $row->updated_at ?? $row->created_at,
+                    ];
+                }
+
+                if ($rows !== []) {
+                    DB::table('currency_rate_history')->upsert(
+                        $rows,
+                        ['organization_id', 'currency_id', 'rate_type', 'recorded_at'],
+                        ['buy_rate', 'sell_rate', 'updated_at'],
+                    );
+                    $written += count($rows);
+                }
+            });
+
+        return $written;
+    }
+
+    /**
+     * Legacy id -> new id, for both reference tables.
+     *
+     * Built by matching on the public identifier (slug, code) rather than by
+     * assuming the ids line up. They do not, and quietly would not, the first
+     * time a row is added on one side only.
+     *
+     * @return array{0: array<int, int>, 1: array<int, int>}
+     */
+    private function identityMaps($legacy): array
+    {
+        $newOrganizations = DB::table('organizations')->pluck('id', 'slug');
+        $organizations = $legacy->table('organizations')->pluck('slug', 'id')
+            ->mapWithKeys(fn ($slug, $id) => [$id => $newOrganizations[$slug] ?? null])
+            ->filter()->all();
+
+        $newCurrencies = DB::table('currencies')->pluck('id', 'code');
+        $currencies = $legacy->table('currencies')->pluck('code', 'id')
+            ->mapWithKeys(fn ($code, $id) => [$id => $newCurrencies[$this->canonicalCode($code)] ?? null])
+            ->filter()->all();
+
+        return [$organizations, $currencies];
+    }
+
+    /** The legacy schema stores the ruble as RUR; the new one uses ISO. */
+    private function canonicalCode(string $code): string
+    {
+        return strtoupper($code) === 'RUR' ? 'RUB' : strtoupper($code);
+    }
+
+    private function rateType(?string $value): string
+    {
+        return RateType::tryFromValue($value)?->value ?? RateType::CASH->value;
+    }
+}
