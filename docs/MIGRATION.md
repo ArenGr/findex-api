@@ -38,7 +38,8 @@ first import to write.
 4. ~~Organizations — directory, profile, branches, reviews, compare, category
    landings~~ — done
 5. ~~Articles~~ — done
-6. Banks and mortgages — hub, categories, calculator
+6. ~~Banks and mortgages~~ — done (mortgages fully; the other product
+   categories are placeholder pages, as they are on the old site) — hub, categories, calculator
 7. Travel — hero, wizard, submission, offers, partner response
 8. Exchange marketplace
 9. Auto insurance
@@ -117,6 +118,36 @@ set on each, which told crawlers three separate pages existed and that
 translations were available. The migrated page points every prefix at the
 article's own language and emits no alternates.
 
+## Outstanding, and linked from every page
+
+`/about`, `/faq`, `/terms` and `/privacy` were step 1 of this plan and were
+skipped — the footer linked to all four, so until now every page carried four
+dead links. The footer has been trimmed to pages that exist and those links go
+back when the pages land. `nuxt.config` already has their prerender rules
+waiting, and a production build would currently fail on them.
+
+`/travel` was in the header for the same reason and has been removed until
+step 7.
+
+## The duplicate ranker, resolved
+
+The old `/banks/mortgages` ranked twice, in two languages:
+
+- `App\Services\MortgageComparison` (PHP) ranked for the market benchmark —
+  APR over nominal, badges, promo expiry, source tier, staleness.
+- `resources/js/mortgage-table.js` re-ranked the table live as the visitor
+  changed their scenario, from a simpler rule set that knew none of that, plus
+  one rule the PHP did not have: only a bank's cheapest qualifying offer was
+  shown.
+
+The Blade template carried a third copy of the maths so the first paint matched,
+with a comment warning that any change had to be made in all of them.
+
+There is now one ranker, in the API. The frontend sends a scenario and draws
+what comes back. The "best per organization" rule was the good half of the
+duplicate and is kept, on by default and switchable off for a partner
+integration that wants every variant.
+
 ## Data quality noted, not fixed
 
 The old project is read-only, so these are recorded rather than corrected. They
@@ -130,6 +161,13 @@ the old side, or during a later import pass:
   here touches the old database, so this needs deactivating on the old side -
   it is the only agency listed, so that page currently shows one fake business
   and nothing else.
+- `mortgage_offers.interest_rate_min` was `NOT NULL` in the legacy schema, which
+  made the ranker's "offer with no rate" branch unreachable — it has always had
+  an `incomplete` list for offers that cannot be ranked, and no row could ever
+  reach it. The new column is nullable, so an APR-only offer or a
+  half-successful scrape is listed as incomplete rather than dropped or
+  invented. Of the 14 offers imported, 6 have no APR collected and are ranked
+  on the headline rate with a badge saying so.
 - `branches.city` contains non-city values — `Regions`, `Gegharquniq`, `Lori`,
   `Shirak`, `Kotayq`, `Syuniq`, `Tavush` are provinces, not cities — plus one
   lowercase `gavar` and one Armenian-script `ք. Վանաձոր` that duplicates a

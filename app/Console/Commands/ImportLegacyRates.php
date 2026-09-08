@@ -50,6 +50,8 @@ class ImportLegacyRates extends Command
         $branches = $this->importBranches($legacy);
         $rates = $this->importRates($legacy);
         $history = $this->importHistory($legacy);
+        $toggles = $this->importFeatureToggles($legacy);
+        $mortgages = $this->importMortgageOffers($legacy);
 
         $this->newLine();
         $this->table(['Table', 'Rows written'], [
@@ -58,6 +60,8 @@ class ImportLegacyRates extends Command
             ['branches', $branches],
             ['currency_rates', $rates],
             ['currency_rate_history', $history],
+            ['feature_toggles', $toggles],
+            ['mortgage_offers', $mortgages],
         ]);
 
         return self::SUCCESS;
@@ -269,6 +273,85 @@ class ImportLegacyRates extends Command
             });
 
         return $written;
+    }
+
+    /** Which product pages are switched on. Reference data, no personal data. */
+    private function importFeatureToggles($legacy): int
+    {
+        $rows = $legacy->table('feature_toggles')->get()->map(fn ($row) => [
+            'key' => $row->key,
+            'is_enabled' => (bool) $row->is_enabled,
+            'created_at' => $row->created_at,
+            'updated_at' => $row->updated_at,
+        ])->all();
+
+        if ($rows === []) {
+            return 0;
+        }
+
+        DB::table('feature_toggles')->upsert($rows, ['key'], ['is_enabled', 'updated_at']);
+
+        return count($rows);
+    }
+
+    /**
+     * Published mortgage offers. Public product terms, nothing personal.
+     *
+     * The legacy unique key was (organization, currency, rate_type); the new
+     * one includes the category, since the same bank can publish a resale and
+     * a young-family product at the same rate type and the old key could only
+     * hold one of them.
+     */
+    private function importMortgageOffers($legacy): int
+    {
+        [$organizations] = $this->identityMaps($legacy);
+
+        $rows = $legacy->table('mortgage_offers')->get()->map(function ($row) use ($organizations) {
+            $organizationId = $organizations[$row->organization_id] ?? null;
+
+            if ($organizationId === null) {
+                return null;
+            }
+
+            return [
+                'organization_id' => $organizationId,
+                'currency' => strtoupper($row->currency),
+                'rate_type' => $row->rate_type,
+                'category' => $row->category,
+                'interest_rate_min' => $row->interest_rate_min,
+                'interest_rate_max' => $row->interest_rate_max,
+                'apr_min' => $row->apr_min ?? null,
+                'apr_max' => $row->apr_max ?? null,
+                'term_min_months' => $row->term_min_months,
+                'term_max_months' => $row->term_max_months,
+                'min_down_payment_percent' => $row->min_down_payment_percent,
+                'min_amount' => $row->min_amount,
+                'max_amount' => $row->max_amount,
+                'source_url' => $row->source_url,
+                'source_tier' => $row->source_tier ?? null,
+                'promo_ends_at' => $row->promo_ends_at ?? null,
+                'scraped_at' => $row->scraped_at,
+                'created_at' => $row->created_at,
+                'updated_at' => $row->updated_at,
+            ];
+        })->filter()->values()->all();
+
+        if ($rows === []) {
+            return 0;
+        }
+
+        DB::table('mortgage_offers')->upsert(
+            $rows,
+            ['organization_id', 'currency', 'rate_type', 'category'],
+            [
+                'interest_rate_min', 'interest_rate_max', 'apr_min', 'apr_max',
+                'term_min_months', 'term_max_months', 'min_down_payment_percent',
+                'min_amount', 'max_amount', 'source_url', 'source_tier',
+                'promo_ends_at', 'scraped_at', 'updated_at',
+            ],
+        );
+
+        return count($rows);
     }
 
     /**
