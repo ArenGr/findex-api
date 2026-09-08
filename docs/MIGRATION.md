@@ -1,0 +1,78 @@
+# Findex migration
+
+The old Laravel/Blade application at `../findex-back` is live and is the source
+of truth until cutover. It is **read-only reference material**: behaviour,
+design, URLs, validation rules and data. Nothing in this migration edits it.
+
+Full analysis, URL inventory, risk register and feature ordering:
+https://claude.ai/code/artifact/459908f8-5668-4ee0-a5e1-37255ad68eec
+
+## Where things live
+
+```
+~/Desktop/findex/
+  findex-back/    OLD — Laravel 13 + Blade + Alpine. Live. Do not edit.
+  findex-api/     NEW — Laravel REST API.
+  findex-front/   NEW — Nuxt frontend.
+```
+
+The old project keeps the `findex-back` directory name it already had; the new
+API is `findex-api` so nothing about the live application had to move.
+
+## Databases
+
+| Database     | Owner            | Notes                                  |
+|--------------|------------------|----------------------------------------|
+| `findex`     | old application  | Live. Read-only from the new code.     |
+| `findex_new` | new API          | Clean migrations, populated by import.  |
+
+`php artisan import:legacy-rates` copies reference and rate data across. It is
+idempotent and touches no personal data at all, which is why it was the right
+first import to write.
+
+## Feature order
+
+1. ~~Foundations~~ — done
+2. ~~Rates: `/rates/{currency}`~~ — done, the reference implementation
+3. Rates: `/rates` board and the home widget
+4. Organizations — directory, profile, branches, reviews, compare
+5. Articles
+6. Banks and mortgages — hub, categories, calculator
+7. Travel — hero, wizard, submission, offers, partner response
+8. Exchange marketplace
+9. Auto insurance
+10. Accounts — login, OAuth, verification, rate alerts, API keys
+11. Organization and writer dashboards
+12. Scrapers, jobs, scheduler, Telegram, Viber, widgets, admin
+
+## Rules
+
+- Never edit the old project.
+- Inspect the old implementation before writing the new one. The old codebase is
+  unusually well commented and most non-obvious decisions have their reasoning
+  attached — read the comment before deciding it is wrong.
+- Preserve public URLs. A change needs a stated reason, an SEO assessment and a
+  301.
+- Preserve behaviour and design. Only the travel hero and the travel wizard are
+  approved redesigns.
+- Every migrated page is compared against the old one for content, behaviour,
+  responsive layout, SEO and visual accuracy before it counts as done.
+
+## Two things that will not move to Nuxt
+
+**Filament admin** (15 resources) is Blade/Livewire. It stays mounted on the API
+application — an internal tool served by the API host is a legitimate permanent
+home, and rebuilding 15 admin screens buys nothing.
+
+**`/widgets/{type}`** is HTML embedded on partner sites at URLs we published. It
+stays on the backend at the same path so existing embed codes keep working.
+
+## Verified against the old schema
+
+- `currency_rates`'s unique key **was** correctly widened to include
+  `rate_type` (`2024_01_01_000010`). No latent bug there.
+- The ruble is stored as `RUR` in the old schema. The new one uses ISO `RUB` and
+  folds the legacy spelling in at the import.
+- Legacy rate history hangs off `currency_rate_id`, so deleting a rate row takes
+  its history with it. The new table carries organization, currency and type on
+  each row instead.
