@@ -44,6 +44,36 @@ class Organization extends Model
         return $this->hasMany(Branch::class);
     }
 
+    public function reviews(): HasMany
+    {
+        return $this->hasMany(Review::class);
+    }
+
+    /**
+     * Count and average rating in one pass.
+     *
+     * Used by every listing that ranks by rating, so it is a scope rather than
+     * something each caller assembles - a directory page computing them
+     * per-row is an N+1 query per organization on screen.
+     */
+    #[Scope]
+    protected function withRatingStats(Builder $query): void
+    {
+        $query->withCount('reviews')->withAvg('reviews as reviews_avg_rating', 'rating');
+    }
+
+    /**
+     * Whether this type of organization publishes currency rates at all.
+     *
+     * Banks and exchange offices do; travel agencies and insurers do not, and
+     * asking for theirs would be a guaranteed empty section on every one of
+     * their pages.
+     */
+    public function hasRates(): bool
+    {
+        return in_array($this->type, OrganizationType::withRates(), true);
+    }
+
     #[Scope]
     protected function active(Builder $query): void
     {

@@ -12,6 +12,18 @@ class BranchResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
+            /*
+             * A branch publishes its id where an organization publishes a
+             * slug, which is the one place this API hands out a row number.
+             *
+             * It is deliberate: a branch has no natural public identifier -
+             * no slug, and a name that is only unique alongside its address -
+             * and something has to identify it when a review says which
+             * counter it is about. The alternative is posting an
+             * organization/name/address triple, which is worse to build a
+             * form around and no more stable.
+             */
+            'id' => $this->resource->id,
             'organization' => $this->resource->organization->slug,
             'name' => $this->resource->name,
             'address' => $this->resource->address,

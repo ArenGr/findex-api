@@ -34,8 +34,9 @@ first import to write.
 
 1. ~~Foundations~~ — done
 2. ~~Rates: `/rates/{currency}`~~ — done, the reference implementation
-3. ~~Rates: `/rates` board~~ — done. Home widget still to do.
-4. Organizations — directory, profile, branches, reviews, compare
+3. ~~Rates: `/rates` board and the home widget~~ — done
+4. Organizations — directory, profile, branches, reviews **done**; compare
+   shortlist and the three SEO category landings still to do
 5. Articles
 6. Banks and mortgages — hub, categories, calculator
 7. Travel — hero, wizard, submission, offers, partner response
@@ -80,6 +81,18 @@ stays on the backend at the same path so existing embed codes keep working.
   one organization with two branches of the same name at different addresses.
   `(organization_id, name, address)` is unique across all 299 rows and is the
   key the new schema and the import use.
+
+## What `import:legacy-rates` deliberately does not copy
+
+It touches reference data and published rates only, and there is no personal
+data anywhere in its path. That is the property that makes it safe to run
+against production on any machine, and it is worth keeping.
+
+Reviews are the first table that breaks it — they carry a guest's name and an
+account id. The old database has none yet, so nothing is lost today, but when
+there are some they need a separate import that scrubs as it copies, not an
+extra method on this command. Same for quote requests, alerts and users when
+those domains are migrated.
 
 ## Data quality noted, not fixed
 

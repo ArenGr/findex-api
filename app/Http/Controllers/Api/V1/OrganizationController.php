@@ -2,34 +2,94 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Organizations\Services\OrganizationRates;
 use App\Enums\OrganizationType;
+use App\Http\Resources\Api\V1\BranchResource;
 use App\Http\Resources\Api\V1\OrganizationResource;
 use App\Http\Resources\Api\V1\RateResource;
+use App\Http\Resources\Api\V1\ReviewResource;
 use App\Models\Organization;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class OrganizationController extends ApiController
 {
-    public function index(Request $request): AnonymousResourceCollection
-    {
-        $type = OrganizationType::tryFrom((string) $request->query('type'));
+    private const PER_PAGE = 20;
 
-        return OrganizationResource::collection(
-            Organization::query()
-                ->active()
-                ->when($type, fn ($query) => $query->where('type', $type))
-                ->orderBy('name')
-                ->get()
-        );
+    public function __construct(private readonly OrganizationRates $rates) {}
+
+    /**
+     * The public directory.
+     * GET /api/v1/organizations?type=bank&q=ameria
+     */
+    public function index(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'type' => ['sometimes', 'nullable', 'string', 'in:'.implode(',', OrganizationType::values())],
+            'q' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $search = trim((string) ($validated['q'] ?? ''));
+
+        $organizations = Organization::query()
+            ->active()
+            ->withRatingStats()
+            ->when($validated['type'] ?? null, fn ($query, $type) => $query->where('type', $type))
+            ->when($search !== '', fn ($query) => $query->where('name', 'like', '%'.$search.'%'))
+            ->orderByDesc('reviews_avg_rating')
+            ->orderByDesc('reviews_count')
+            ->orderBy('name')
+            ->paginate($validated['per_page'] ?? self::PER_PAGE);
+
+        return response()->json([
+            'data' => OrganizationResource::collection($organizations->items())->resolve(),
+            'meta' => [
+                'type' => $validated['type'] ?? null,
+                'query' => $search === '' ? null : $search,
+                // Built from real rows, so a type nobody is listed under is
+                // never offered as a filter.
+                'available_types' => Organization::query()->active()
+                    ->distinct()->pluck('type')
+                    ->map(fn ($type) => $type instanceof \BackedEnum ? $type->value : (string) $type)
+                    ->values()->all(),
+            ],
+            'pagination' => [
+                'page' => $organizations->currentPage(),
+                'per_page' => $organizations->perPage(),
+                'total' => $organizations->total(),
+                'last_page' => $organizations->lastPage(),
+            ],
+        ]);
     }
 
+    /**
+     * One organization's page.
+     */
     public function show(Organization $organization): JsonResponse
     {
         abort_unless($organization->is_active, 404);
 
-        return response()->json(['data' => (new OrganizationResource($organization))->resolve()]);
+        $organization->loadCount('reviews')->loadAvg('reviews as reviews_avg_rating', 'rating');
+        $organization->load([
+            'branches' => fn ($query) => $query->active()->orderBy('city')->orderBy('name'),
+            'reviews' => fn ($query) => $query->newestFirst()->with(['user', 'branch', 'reply'])->limit(20),
+        ]);
+
+        return response()->json([
+            'data' => [
+                ...(new OrganizationResource($organization))->resolve(),
+                'branches' => BranchResource::collection($organization->branches)->resolve(),
+                'reviews' => ReviewResource::collection($organization->reviews)->resolve(),
+                'rates' => $organization->hasRates()
+                    ? $this->rates->build($organization)
+                    : ['groups' => [], 'currencies' => 0, 'updated_at' => null],
+            ],
+            'meta' => [
+                'similar' => OrganizationResource::collection($this->similar($organization))->resolve(),
+            ],
+        ]);
     }
 
     public function rates(Organization $organization): JsonResponse
@@ -49,5 +109,24 @@ class OrganizationController extends ApiController
             'data' => RateResource::collection($rates)->resolve(),
             'meta' => ['organization' => $organization->slug, 'count' => $rates->count()],
         ]);
+    }
+
+    /**
+     * Where to go next when this organization is not the answer.
+     *
+     * @return \Illuminate\Support\Collection<int, Organization>
+     */
+    private function similar(Organization $organization)
+    {
+        return Organization::query()
+            ->active()
+            ->where('type', $organization->type)
+            ->whereKeyNot($organization->id)
+            ->withRatingStats()
+            ->when($organization->hasRates(), fn ($query) => $query->whereHas('currencyRates'))
+            ->orderByDesc('reviews_avg_rating')
+            ->orderBy('name')
+            ->limit(3)
+            ->get();
     }
 }
