@@ -47,7 +47,8 @@ first import to write.
 8. ~~Exchange marketplace~~ — request, fan-out, office quoting, comparing,
    accepting, outcome. Outstanding: notification delivery, `/exchange/mine`,
    the resend-link flow, reminders
-9. Auto insurance
+9. ~~Auto insurance~~ — request, pricing, results, expressing interest.
+   Outstanding: the live pricing source (see below)
 10. Accounts — login, OAuth, verification, rate alerts, API keys
 11. Organization and writer dashboards
 12. Scrapers, jobs, scheduler, Telegram, Viber, widgets, admin
@@ -188,6 +189,53 @@ integration that wants every variant.
 Only exchange offices are asked, not every organization publishing rates: a
 bank's counter rate is set centrally and a branch cannot renegotiate it, so
 asking one is asking a question nobody there can answer.
+
+## Viber is out of scope
+
+Dropped at the client's request. The old application carries
+`users.viber_chat_id`, `rate_alerts.viber_chat_id` and `app/Services/Viber/`;
+none of it is migrated, and the rate-alerts schema should not carry those
+columns when it lands.
+
+## Insurance pricing is not connected yet, deliberately
+
+Compulsory motor TPL is priced against the Motor Insurers' Bureau, so a single
+upstream prices the whole market rather than one call per insurer. That upstream
+is Sil Insurance's calculator, and reaching it means `action=contract` against
+their `draft.php` — which **creates a draft contract on their side** using
+somebody's plate, ID number and bank account.
+
+That is not something to port blind during a migration and leave untested, so
+it moves with the other outbound integrations. `MarketQuoteSource` is the seam;
+`UnavailableMarketQuoteSource` is bound by default and reports unavailable
+rather than returning an empty premium set — six insurers who all appear to
+have declined would be a lie about six businesses.
+
+The old integration was working as of 21 August 2026 (18 real premiums in the
+database), and its insurer-id mapping is forensic work that must be carried
+across exactly: a wrong slug would publish one insurer's premium under another
+insurer's name.
+
+## What is never stored, and how that is enforced
+
+The vehicle owner's ID number and the bank account number one insurer demands
+are inputs to a lookup and nothing more. There are no columns for them, and
+`RedactsSensitiveValues` closes every route by which a PHP value normally
+escapes a process:
+
+- `__serialize()` **throws** rather than redacting, because a queued job's
+  payload is written to the jobs table in plain text. "Let's do this in the
+  background" therefore fails while somebody is writing it.
+- `__debugInfo()` and `jsonSerialize()` cover `dd()`, `var_dump()`, a log line
+  with the object in its context, and anything that JSON-encodes into a
+  response.
+- `__toString()` covers interpolation into a message.
+- `#[\SensitiveParameter]` keeps them out of stack traces, which is where they
+  would otherwise reach an error reporter attached to an unrelated exception.
+
+Premiums are cached on a **hash** of the inputs, never the values: a cache keyed
+on plates and ID numbers is a database of plates and ID numbers sitting
+somewhere nobody thinks of as a database.
 
 ## Notifications are logged, not sent
 

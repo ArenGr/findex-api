@@ -24,6 +24,21 @@ class AppServiceProvider extends ServiceProvider
             \App\Domain\Travel\Notifications\PartnerNotifier::class,
             \App\Domain\Travel\Notifications\LogPartnerNotifier::class,
         );
+
+        /*
+         * Insurance pricing. Unavailable until the live source is migrated
+         * with the rest of the outbound integrations - it creates a draft
+         * contract at a third party using somebody's plate, ID and bank
+         * account, which is not something to port blind and leave untested.
+         *
+         * Reporting unavailable is deliberate: an empty premium set would show
+         * six insurers all appearing to have declined, which is a lie about
+         * six businesses.
+         */
+        $this->app->bind(
+            \App\Domain\Insurance\Services\MarketQuoteSource::class,
+            \App\Domain\Insurance\Services\UnavailableMarketQuoteSource::class,
+        );
     }
 
     /**
@@ -65,5 +80,13 @@ class AppServiceProvider extends ServiceProvider
             ->by($request->user()?->id ?: $request->ip()));
 
         RateLimiter::for('exchange_offers', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
+
+        /*
+         * Insurance pricing. Tight, because every one of these is a live call
+         * to a third party that creates a draft contract on their side - this
+         * is not an endpoint anybody should be able to hammer.
+         */
+        RateLimiter::for('insurance_quotes', fn (Request $request) => Limit::perHour(5)
+            ->by($request->user()?->id ?: $request->ip()));
     }
 }

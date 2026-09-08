@@ -23,5 +23,6 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     require __DIR__.'/api/v1/banks.php';
     require __DIR__.'/api/v1/travel.php';
     require __DIR__.'/api/v1/exchange.php';
+    require __DIR__.'/api/v1/insurance.php';
     require __DIR__.'/api/v1/content.php';
 });
