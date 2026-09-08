@@ -44,7 +44,9 @@ first import to write.
    page, quoting and declining, offers, choosing, closing. Outstanding:
    notification delivery (Telegram/mail, step 12), offer attachments,
    destination alerts, voice fill, reminders, review prompts, `/tourism/mine`
-8. Exchange marketplace
+8. ~~Exchange marketplace~~ — request, fan-out, office quoting, comparing,
+   accepting, outcome. Outstanding: notification delivery, `/exchange/mine`,
+   the resend-link flow, reminders
 9. Auto insurance
 10. Accounts — login, OAuth, verification, rate alerts, API keys
 11. Organization and writer dashboards
@@ -169,6 +171,23 @@ There is now one ranker, in the API. The frontend sends a scenario and draws
 what comes back. The "best per organization" rule was the good half of the
 duplicate and is kept, on by default and switchable off for a partner
 integration that wants every variant.
+
+## Exchange is the same shape as travel, with three differences worth knowing
+
+- **It is measured in minutes.** An office holds a rate for fifteen minutes to
+  an hour against a market that moves during the day, so a request expires
+  within the hour, the office page counts down, and the requester's page polls
+  while it is live.
+- **Offices are letters until one is accepted.** An office bidding against "B"
+  is bidding against the market; one bidding against a named competitor is
+  bidding against a signboard. The name is revealed only on the accepted offer.
+- **Best is not highest.** Selling foreign currency the largest number wins;
+  buying it the smallest does — the same asymmetry the rate board turns on, and
+  the reason "best offer" cannot be a plain `max()`. Both directions are tested.
+
+Only exchange offices are asked, not every organization publishing rates: a
+bank's counter rate is set centrally and a branch cannot renegotiate it, so
+asking one is asking a question nobody there can answer.
 
 ## Notifications are logged, not sent
 

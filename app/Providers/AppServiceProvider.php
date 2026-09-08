@@ -54,5 +54,16 @@ class AppServiceProvider extends ServiceProvider
          * but bounded, because the endpoint is reachable with a token alone.
          */
         RateLimiter::for('travel_offers', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
+
+        /*
+         * Exchange. Tighter than travel on the request side - each one puts a
+         * live rate question in front of every office at once - and looser on
+         * the office side, where a rate genuinely gets revised while the
+         * market moves.
+         */
+        RateLimiter::for('exchange_requests', fn (Request $request) => Limit::perHour(5)
+            ->by($request->user()?->id ?: $request->ip()));
+
+        RateLimiter::for('exchange_offers', fn (Request $request) => Limit::perMinute(30)->by($request->ip()));
     }
 }
