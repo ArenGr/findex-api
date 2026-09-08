@@ -40,9 +40,10 @@ first import to write.
 5. ~~Articles~~ — done
 6. ~~Banks and mortgages~~ — done (mortgages fully; the other product
    categories are placeholder pages, as they are on the old site) — hub, categories, calculator
-7. Travel — **traveller's side done** (hero, wizard, submission, status).
-   Partner side outstanding: fan-out delivery, response pages, offers,
-   compare, select, suggestions, destination alerts, voice fill
+7. ~~Travel~~ — the marketplace loop is closed: fan-out, the agency's token
+   page, quoting and declining, offers, choosing, closing. Outstanding:
+   notification delivery (Telegram/mail, step 12), offer attachments,
+   destination alerts, voice fill, reminders, review prompts, `/tourism/mine`
 8. Exchange marketplace
 9. Auto insurance
 10. Accounts — login, OAuth, verification, rate alerts, API keys
@@ -168,6 +169,18 @@ There is now one ranker, in the API. The frontend sends a scenario and draws
 what comes back. The "best per organization" rule was the good half of the
 duplicate and is kept, on by default and switchable off for a partner
 integration that wants every variant.
+
+## Notifications are logged, not sent
+
+`PartnerNotifier` is an interface with a logging implementation bound by
+default. The marketplace's loop is complete without a real channel — the
+response row and its token are written before any notification is attempted, so
+an agency can quote from a link whether or not delivery worked — and what is
+missing is only the push that tells them to look.
+
+It deliberately reports failure rather than pretending to succeed, so the
+fallback path is the one being exercised. Swapping the binding in
+`AppServiceProvider` is the whole of the change when Telegram and mail land.
 
 ## Guest access, without signed URLs
 

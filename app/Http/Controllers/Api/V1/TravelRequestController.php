@@ -7,7 +7,11 @@ use App\Domain\Travel\Services\TravelPartnerMatching;
 use App\Domain\Travel\Services\TravelRequestSubmission;
 use App\Exceptions\DomainException;
 use App\Http\Requests\Api\V1\StoreTravelRequestRequest;
+use App\Enums\QuoteRequestStatus;
 use App\Http\Resources\Api\V1\QuoteRequestResource;
+use App\Http\Resources\Api\V1\QuoteResponseResource;
+use App\Jobs\SendTravelRequestToPartners;
+use App\Models\QuoteSuggestion;
 use App\Models\QuoteRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -103,6 +107,13 @@ class TravelRequestController extends ApiController
         $result = $this->submission->submit($request->validated(), $user);
         $trip = $result['request'];
 
+        // Only for a request that was actually filed. A duplicate is one the
+        // agencies already have, and sending it again would put the same trip
+        // in front of them twice under the same person's name.
+        if (! $result['duplicate']) {
+            SendTravelRequestToPartners::dispatch($trip);
+        }
+
         return response()->json([
             'data' => (new QuoteRequestResource($trip))->resolve(),
             'meta' => [
@@ -132,14 +143,154 @@ class TravelRequestController extends ApiController
     {
         $this->authorizeAccess($request, $quoteRequest);
 
+        $quoteRequest->load([
+            'responses' => fn ($query) => $query->with(['organization', 'suggestions']),
+        ]);
+
+        $responses = $quoteRequest->responses;
+        $answered = $responses->where('status', \App\Enums\QuoteResponseStatus::RESPONDED);
+
         return response()->json([
             'data' => (new QuoteRequestResource($quoteRequest))->resolve(),
             'meta' => [
-                // Offers are the next step of this migration; the page reads
-                // this rather than assuming, so it starts working when they
-                // land without a frontend change.
-                'offers_available' => false,
+                'offers_available' => $answered->isNotEmpty(),
+                /*
+                 * What the market did, not just what came back. A traveller
+                 * looking at two offers is told that six agencies were asked
+                 * and one declined - which is the difference between "the
+                 * market answered" and "nothing is happening".
+                 */
+                'progress' => [
+                    'contacted' => $responses->count(),
+                    /*
+                     * Anyone who opened the link, plus anyone who answered -
+                     * an agency that quoted has obviously seen the request,
+                     * and it may have answered from the dashboard inbox
+                     * rather than from the link at all. Counting only the
+                     * link would report "seen by one, answered by two",
+                     * which reads as a bug.
+                     */
+                    'viewed' => $responses->filter(
+                        fn ($response) => $response->viewed_at !== null || $response->responded_at !== null
+                    )->count(),
+                    'answered' => $answered->count(),
+                    'declined' => $responses->where('status', \App\Enums\QuoteResponseStatus::DECLINED)->count(),
+                ],
             ],
+        ]);
+    }
+
+    /**
+     * The offers, ranked cheapest first.
+     *
+     * GET /api/v1/travel/requests/{id}/offers
+     *
+     * Every option every agency put forward, flattened - a traveller is
+     * choosing between holidays, not between agencies, and grouping by agency
+     * would make them compare four lists instead of one.
+     */
+    public function offers(Request $request, QuoteRequest $quoteRequest): JsonResponse
+    {
+        $this->authorizeAccess($request, $quoteRequest);
+
+        $responses = $quoteRequest->responses()
+            ->answered()
+            ->with(['organization', 'suggestions'])
+            ->get();
+
+        $offers = $responses
+            ->flatMap(fn ($response) => $response->suggestions->map(fn ($suggestion) => [
+                ...(new \App\Http\Resources\Api\V1\QuoteSuggestionResource($suggestion))->resolve(),
+                'organization' => [
+                    'slug' => $response->organization->slug,
+                    'name' => $response->organization->name,
+                ],
+                'response_id' => $response->id,
+                'reply_text' => $response->reply_text,
+                'valid_until' => $response->valid_until?->toIso8601String(),
+                'has_expired' => $response->hasExpired(),
+                'contact' => array_filter([
+                    'phone' => $response->contact_phone,
+                    'whatsapp' => $response->contact_whatsapp,
+                    'telegram' => $response->contact_telegram,
+                    'instagram' => $response->contact_instagram,
+                ]),
+            ]))
+            /*
+             * Cheapest first, but an expired offer sinks below every live one
+             * whatever its price - the cheapest holiday nobody will honour is
+             * not the cheapest holiday.
+             */
+            ->sortBy(fn (array $offer) => [$offer['has_expired'] ? 1 : 0, (float) $offer['price_amount']])
+            ->values();
+
+        return response()->json([
+            'data' => $offers->all(),
+            'meta' => [
+                'count' => $offers->count(),
+                'agencies' => $responses->count(),
+                'currencies' => $offers->pluck('price_currency')->unique()->values()->all(),
+                'is_open' => $quoteRequest->isOpen(),
+                'selected_id' => $offers->firstWhere('is_selected', true)['id'] ?? null,
+            ],
+        ]);
+    }
+
+    /**
+     * "This is the one."
+     *
+     * Selecting does not close the request or hide the others: a traveller
+     * who has picked may still want to see what they turned down, and one who
+     * changes their mind should not have to file again.
+     */
+    public function select(Request $request, QuoteRequest $quoteRequest, QuoteSuggestion $suggestion): JsonResponse
+    {
+        $this->authorizeAccess($request, $quoteRequest);
+
+        // The suggestion has to belong to this request. Without the check a
+        // valid token for one trip could mark an offer on another.
+        $ownsIt = $quoteRequest->responses()
+            ->whereKey($suggestion->quote_response_id)
+            ->exists();
+
+        abort_unless($ownsIt, 404);
+
+        if (! $quoteRequest->isOpen()) {
+            throw new DomainException(
+                'REQUEST_CLOSED',
+                'This request has closed.',
+                status: 409,
+            );
+        }
+
+        // One selection at a time. Choosing again moves the mark rather than
+        // adding a second.
+        QuoteSuggestion::whereIn(
+            'quote_response_id',
+            $quoteRequest->responses()->select('id'),
+        )->update(['selected_at' => null]);
+
+        $suggestion->update(['selected_at' => now()]);
+
+        return response()->json([
+            'data' => (new \App\Http\Resources\Api\V1\QuoteSuggestionResource($suggestion->fresh()))->resolve(),
+        ]);
+    }
+
+    /**
+     * Ending a request early - they have booked, or are no longer going.
+     *
+     * The same outcome as letting the clock run out, and it stops agencies
+     * spending time pricing a trip that is settled.
+     */
+    public function close(Request $request, QuoteRequest $quoteRequest): JsonResponse
+    {
+        $this->authorizeAccess($request, $quoteRequest);
+
+        $quoteRequest->update(['status' => QuoteRequestStatus::CLOSED]);
+
+        return response()->json([
+            'data' => (new QuoteRequestResource($quoteRequest->fresh()))->resolve(),
         ]);
     }
 

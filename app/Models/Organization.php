@@ -19,6 +19,11 @@ class Organization extends Model
         'name', 'slug', 'type', 'website', 'logo',
         'description_hy', 'description_en', 'description_ru',
         'country_code', 'is_active',
+        // Added with the travel marketplace: how an agency is reached, and
+        // what it considers worth its time. Omitting them here meant every
+        // model-level write dropped them silently, so an agency created
+        // through the model was unreachable and matched nothing.
+        'telegram_chat_id', 'min_lead_budget_amd', 'min_lead_party_size',
     ];
 
     protected function casts(): array

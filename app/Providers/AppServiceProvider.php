@@ -14,7 +14,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        /*
+         * Until Telegram and mail are migrated, notifications are logged
+         * rather than sent - see LogPartnerNotifier for why that is not a
+         * silent no-op. Swapping the binding is the whole of the change when
+         * a real channel lands.
+         */
+        $this->app->bind(
+            \App\Domain\Travel\Notifications\PartnerNotifier::class,
+            \App\Domain\Travel\Notifications\LogPartnerNotifier::class,
+        );
     }
 
     /**
@@ -38,5 +47,12 @@ class AppServiceProvider extends ServiceProvider
          */
         RateLimiter::for('travel_requests', fn (Request $request) => Limit::perHour(3)
             ->by($request->user()?->id ?: $request->ip()));
+
+        /*
+         * An agency revising an offer. Far looser than filing a request - an
+         * agency legitimately edits a quote several times while pricing it -
+         * but bounded, because the endpoint is reachable with a token alone.
+         */
+        RateLimiter::for('travel_offers', fn (Request $request) => Limit::perMinute(20)->by($request->ip()));
     }
 }
