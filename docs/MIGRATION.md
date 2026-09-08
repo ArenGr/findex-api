@@ -37,7 +37,7 @@ first import to write.
 3. ~~Rates: `/rates` board and the home widget~~ — done
 4. ~~Organizations — directory, profile, branches, reviews, compare, category
    landings~~ — done
-5. Articles
+5. ~~Articles~~ — done
 6. Banks and mortgages — hub, categories, calculator
 7. Travel — hero, wizard, submission, offers, partner response
 8. Exchange marketplace
@@ -93,6 +93,29 @@ account id. The old database has none yet, so nothing is lost today, but when
 there are some they need a separate import that scrubs as it copies, not an
 extra method on this command. Same for quote requests, alerts and users when
 those domains are migrated.
+
+Writers and articles are out for the same reason — a writer row is a person,
+and articles carry a `reviewed_by` pointing at a staff account. The old
+database has one writer and **zero articles**, so the articles feature has
+never had published content; the migrated pages were verified against
+temporarily seeded rows, which were removed afterwards.
+
+## URLs added, not changed
+
+`/{locale}/articles` is **new**. The old site published articles at
+`/articles/{slug}` but had no index — they were reachable only from a strip on
+the home page, so anything that fell off the end of that strip was effectively
+unlinked. Nothing lived at this path before, so no redirect is needed; every
+article now has a permanent internal link.
+
+## SEO fixed while migrating
+
+An article is written in one language and never translated, but every locale
+prefix serves it — so the same words were reachable at `/hy/...`, `/en/...` and
+`/ru/...`. The old site emitted a self-referencing canonical and a full hreflang
+set on each, which told crawlers three separate pages existed and that
+translations were available. The migrated page points every prefix at the
+article's own language and emits no alternates.
 
 ## Data quality noted, not fixed
 

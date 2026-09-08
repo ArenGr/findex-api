@@ -20,4 +20,5 @@ Route::prefix('v1')->name('api.v1.')->group(function () {
     require __DIR__.'/api/v1/meta.php';
     require __DIR__.'/api/v1/rates.php';
     require __DIR__.'/api/v1/organizations.php';
+    require __DIR__.'/api/v1/content.php';
 });
