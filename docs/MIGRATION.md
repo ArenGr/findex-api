@@ -35,8 +35,8 @@ first import to write.
 1. ~~Foundations~~ — done
 2. ~~Rates: `/rates/{currency}`~~ — done, the reference implementation
 3. ~~Rates: `/rates` board and the home widget~~ — done
-4. Organizations — directory, profile, branches, reviews **done**; compare
-   shortlist and the three SEO category landings still to do
+4. ~~Organizations — directory, profile, branches, reviews, compare, category
+   landings~~ — done
 5. Articles
 6. Banks and mortgages — hub, categories, calculator
 7. Travel — hero, wizard, submission, offers, partner response
@@ -100,6 +100,13 @@ The old project is read-only, so these are recorded rather than corrected. They
 carry over into the new database through the import and should be cleaned up on
 the old side, or during a later import pass:
 
+- **`Test Travel Agency` is an active organization in the live database**
+  (slug `test-travel-agency`, `is_active = 1`, description "A test agency for
+  local development. Not a real business."). It is therefore on the current
+  site's `/travel-agencies` page now, and it came across in the import. Nothing
+  here touches the old database, so this needs deactivating on the old side -
+  it is the only agency listed, so that page currently shows one fake business
+  and nothing else.
 - `branches.city` contains non-city values — `Regions`, `Gegharquniq`, `Lori`,
   `Shirak`, `Kotayq`, `Syuniq`, `Tavush` are provinces, not cities — plus one
   lowercase `gavar` and one Armenian-script `ք. Վանաձոր` that duplicates a

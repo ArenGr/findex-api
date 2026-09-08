@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Domain\Organizations\Services\OrganizationComparison;
 use App\Domain\Organizations\Services\OrganizationRates;
 use App\Enums\OrganizationType;
 use App\Http\Resources\Api\V1\BranchResource;
@@ -16,7 +17,10 @@ class OrganizationController extends ApiController
 {
     private const PER_PAGE = 20;
 
-    public function __construct(private readonly OrganizationRates $rates) {}
+    public function __construct(
+        private readonly OrganizationRates $rates,
+        private readonly OrganizationComparison $comparison,
+    ) {}
 
     /**
      * The public directory.
@@ -60,6 +64,47 @@ class OrganizationController extends ApiController
                 'per_page' => $organizations->perPage(),
                 'total' => $organizations->total(),
                 'last_page' => $organizations->lastPage(),
+            ],
+        ]);
+    }
+
+    /**
+     * Two or three organizations side by side.
+     *
+     * GET /api/v1/organizations/compare?slugs=acba,ameria
+     *
+     * The shortlist itself lives in the visitor's browser - it is their
+     * scratch list, it has to survive a guest navigating between the directory
+     * and an organization page, and it is nobody else's business. This endpoint
+     * only resolves whatever they hand it.
+     */
+    public function compare(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'slugs' => ['required', 'string', 'max:255'],
+        ]);
+
+        $slugs = array_map('trim', explode(',', $validated['slugs']));
+        $comparison = $this->comparison->build($slugs);
+
+        $resolved = $comparison['organizations']->pluck('slug')->all();
+        $codes = array_column($comparison['currencies'], 'code');
+
+        return response()->json([
+            'data' => [
+                'organizations' => OrganizationResource::collection($comparison['organizations'])->resolve(),
+                'currencies' => $comparison['currencies'],
+                'rates' => $comparison['rates'],
+                // Which column wins each row, among the ones being compared.
+                'leaders' => $this->comparison->leaders($comparison['rates'], $resolved, $codes),
+            ],
+            'meta' => [
+                'requested' => $slugs,
+                // A slug that no longer resolves - a bookmarked comparison of
+                // an organization since deactivated - is reported rather than
+                // silently dropped, so the page can say so.
+                'missing' => array_values(array_diff($slugs, $resolved)),
+                'max' => OrganizationComparison::MAX_ORGANIZATIONS,
             ],
         ]);
     }
