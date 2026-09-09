@@ -31,6 +31,7 @@ class OrganizationController extends ApiController
         $validated = $request->validate([
             'type' => ['sometimes', 'nullable', 'string', 'in:'.implode(',', OrganizationType::values())],
             'q' => ['sometimes', 'nullable', 'string', 'max:60'],
+            'rated' => ['sometimes', 'boolean'],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
@@ -42,6 +43,18 @@ class OrganizationController extends ApiController
             ->withRatingStats()
             ->when($validated['type'] ?? null, fn ($query, $type) => $query->where('type', $type))
             ->when($search !== '', fn ($query) => $query->where('name', 'like', '%'.$search.'%'))
+            /*
+             * `rated` asks for organizations somebody has actually reviewed.
+             * Without it a "top rated" list is just the first few rows of an
+             * unreviewed directory, ordered by a null rating.
+             *
+             * whereHas(), not having('reviews_count', '>', 0): reviews_count is
+             * a withCount() subquery alias rather than a real GROUP BY
+             * aggregate, and MySQL's relaxed SQL mode is the only reason HAVING
+             * against it ever worked - SQLite rejects it outright. whereHas()
+             * compiles to a portable WHERE EXISTS and needs no such leniency.
+             */
+            ->when($validated['rated'] ?? false, fn ($query) => $query->whereHas('reviews'))
             ->orderByDesc('reviews_avg_rating')
             ->orderByDesc('reviews_count')
             ->orderBy('name')
@@ -52,6 +65,7 @@ class OrganizationController extends ApiController
             'meta' => [
                 'type' => $validated['type'] ?? null,
                 'query' => $search === '' ? null : $search,
+                'rated' => (bool) ($validated['rated'] ?? false),
                 // Built from real rows, so a type nobody is listed under is
                 // never offered as a filter.
                 'available_types' => Organization::query()->active()

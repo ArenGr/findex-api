@@ -170,6 +170,35 @@ class OrganizationDirectoryTest extends TestCase
         $this->assertSame(['agency-b'], $similar);
     }
 
+    /**
+     * The home page's "top rated" list asks for this. Without it the list is
+     * the first few rows of an unreviewed directory ordered by a null rating,
+     * which is not a ranking of anything.
+     */
+    public function test_the_directory_can_be_limited_to_reviewed_organizations(): void
+    {
+        $reviewed = Organization::factory()->create(['slug' => 'reviewed']);
+        Organization::factory()->create(['slug' => 'unreviewed']);
+        Review::factory()->rated(4)->create(['organization_id' => $reviewed->id]);
+
+        $response = $this->getJson('/api/v1/organizations?rated=1')->assertOk();
+
+        $this->assertSame(['reviewed'], array_column($response->json('data'), 'slug'));
+        $this->assertTrue($response->json('meta.rated'));
+        $this->assertSame(1, $response->json('pagination.total'));
+    }
+
+    public function test_the_directory_lists_everyone_when_rated_is_not_asked_for(): void
+    {
+        Organization::factory()->create(['slug' => 'reviewed']);
+        Organization::factory()->create(['slug' => 'unreviewed']);
+
+        $response = $this->getJson('/api/v1/organizations')->assertOk();
+
+        $this->assertCount(2, $response->json('data'));
+        $this->assertFalse($response->json('meta.rated'));
+    }
+
     public function test_an_inactive_organization_is_not_reachable(): void
     {
         Organization::factory()->inactive()->create(['slug' => 'hidden']);

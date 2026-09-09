@@ -362,16 +362,46 @@ glyphs, the Banking dropdown built from the categories the API reports as
 enabled, the flag language switcher, and the full-screen mobile overlay - which
 the previous header had no equivalent of at all, so a phone had no navigation.
 
+## The homepage and about page, rebuilt to their real layouts
+
+The homepage was a plain heading over the rates highlight. The old one is six
+sections and now so is this one: `HeroCarousel`, `ServicesGrid`, the rates
+table, `TrustSection`, `TopRatedOrganizations` and the news strip.
+
+  - The carousel lays every slide out from the first render, stacked in one
+    grid cell at opacity 0 for all but the active one. The old version cloaked
+    the inactive ones until Alpine booted, which sized the cell to slide 1 and
+    then jumped ~190px. Only the first slide's heading is an `h1`; the other
+    three are paragraphs, or the site's most-linked page would carry four.
+  - Rotation is client-only, pauses on a hidden tab, and does not start at all
+    for a visitor who has asked for reduced motion. `HeroCarousel.spec.ts`
+    tests both halves of that, so the guard cannot pass vacuously.
+  - The trust band's figures are the directory's own total and the currency
+    list's length, read from the API. A page claiming to compare forty banks
+    while the directory lists twelve is worse than a page with no figure.
+  - `GET /v1/organizations?rated=1` was added for the top-rated list. Without
+    it "top rated" is the first four rows of an unreviewed directory ordered by
+    a null rating. It is `whereHas('reviews')`, not
+    `having('reviews_count', '>', 0)`: `reviews_count` is a `withCount()`
+    subquery alias rather than a real aggregate, and MySQL's relaxed SQL mode
+    is the only reason HAVING against it ever worked - SQLite rejects it.
+
+About is now the old sectioned page - tinted hero with the pillar composition
+beside it, then mission, values, stats, how-it-works and a closing band, each
+ruled off from the last - rather than the prose page it was. Its stats come
+from the same two endpoints as the homepage's.
+
 ### Still missing, and known
 
-  - **The homepage.** The old one is six components - a hero carousel, a
-    services grid, a rates table, a trust section, top-rated organizations and
-    news. The new one has a plain heading, the rates highlight and news. This
-    is a content migration, not a token fix.
-  - **The about page.** Its own hero with value cards, stats and pillars,
-    against the prose page it is today.
   - **The header's account and Telegram controls**, which have nothing to link
-    to until accounts are migrated.
+    to until accounts are migrated. The about page's closing CTA and the rates
+    table's alert link are pointed at `/rates` and omitted respectively for the
+    same reason.
+  - **Ads.** The old homepage and rates page carry an `x-ad-slot` beside the
+    main column, backed by an `Ad` model with placements and dismissal. Not
+    migrated, and the sections are laid out full-width without it.
   - **`/api`**, the API documentation page. It is left out of the footer's
     Rates column rather than linked to a 404; it depends on API keys and the
     embeddable widgets, both of which are integration work.
+  - **Manrope and Caveat**, for when the travel design pack is ported at
+    fidelity. Their faces and fallbacks were deliberately left out.
