@@ -302,3 +302,76 @@ the old side, or during a later import pass:
   market filter has only one value behind it. That is correct behaviour from
   correct data, but it means the bank/exchange split is untested against
   production data.
+
+## The design system was rebuilt from the old app, not reinvented
+
+The brief said the old project is the visual reference. The first pass ported
+its `@theme` tokens and then built generic primitives around them, and nobody
+compared a rendered page against the old site until the client did. They did
+not match. The gaps were systematic rather than per-page, so the fix was too.
+
+**No fonts were loaded at all.** `main.css` named `"FreeSans"` and
+`"Montserrat"` and neither existed in the app - every page rendered in the
+system UI face. This was the single largest reason the migrated pages did not
+look like Findex, and it was invisible to every test, because a font that does
+not load changes no markup.
+
+  - `public/fonts/` now carries FreeSans (the same per-script subsets the old
+    application serves, from its `tools/subset-freesans.py`) and, under
+    `vendor/`, Montserrat and Allerta Stencil taken from Bunny Fonts and
+    self-hosted. The old app self-hosts these too - `laravel-vite-plugin`
+    downloads them at build time - so this is the same bytes from the same
+    source, just checked in rather than fetched by a build step Nuxt does not
+    have.
+  - `fonts-freesans.css` and `fonts-fallbacks.css` are copied verbatim. The
+    fallbacks are metric-matched faces that render from a font the visitor
+    already has, resized and re-baselined to occupy exactly the space the real
+    face would; without them the text visibly resizes when the real font lands,
+    or never stops being wrong, since FreeSans is `font-display: optional`.
+  - Manrope and Caveat are deliberately left out. They belong to the travel
+    design pack, which has not been ported to that level of fidelity yet, and
+    their fallback faces are stripped from `fonts-fallbacks.css` to match - a
+    fallback for a family nothing declares is a face the browser can never use.
+  - `useFontPreloads()` emits the preloads per locale. Armenian is 400-weight
+    only: the source font has no Armenian bold to subset, and preloading a file
+    that does not exist costs a 404 on every page view. That is what the old
+    layout's `file_exists()` guard was for.
+
+**The primitives were the wrong shape.** Measured against the old
+`resources/css/app.css` and its blade components: the container was 1280px
+against 1360px; the button had no lift on hover where the old one rises 2px
+into a deepening shadow; the card was a hairline box with `p-5` where the old
+one is `rounded-3xl` with a `0 4px 20px rgb(0 0 0 / 0.05)` ambient shadow and
+`p-6 sm:p-8`; fields were `px-3 py-2` against `px-4 py-2.5` with a 3px focus
+ring. `site-container`, `btn`, `btn-primary`, `btn-secondary`, `btn-ghost`,
+`field` and `card-surface` are now ported utilities, and `AppButton`,
+`AppCard`, `AppContainer` and eleven pages' ad-hoc field classes delegate to
+them, so the next disagreement has one place to be fixed.
+
+**Every page opened on bare white.** The old site opens each main page with a
+full-width `bg-primary/5` band, ruled off at the bottom, holding an h1 that
+runs to `text-5xl` at desktop. `PageHero` is that component, ported including
+its `eyebrow` / `illustration` / `steps` slots, and adopted on exactly the
+pages that used `x-page-hero`: rates, banks, a bank category, mortgages,
+organizations and auto insurance.
+
+**The header and footer were placeholders.** The footer is now the old
+four-column layout with the wordmark, the app-store button, the disclaimer and
+the socials; the header is the old five-entry nav with its duotone `NavIcon`
+glyphs, the Banking dropdown built from the categories the API reports as
+enabled, the flag language switcher, and the full-screen mobile overlay - which
+the previous header had no equivalent of at all, so a phone had no navigation.
+
+### Still missing, and known
+
+  - **The homepage.** The old one is six components - a hero carousel, a
+    services grid, a rates table, a trust section, top-rated organizations and
+    news. The new one has a plain heading, the rates highlight and news. This
+    is a content migration, not a token fix.
+  - **The about page.** Its own hero with value cards, stats and pillars,
+    against the prose page it is today.
+  - **The header's account and Telegram controls**, which have nothing to link
+    to until accounts are migrated.
+  - **`/api`**, the API documentation page. It is left out of the footer's
+    Rates column rather than linked to a 404; it depends on API keys and the
+    embeddable widgets, both of which are integration work.
