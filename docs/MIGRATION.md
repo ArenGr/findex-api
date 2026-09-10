@@ -405,3 +405,35 @@ from the same two endpoints as the homepage's.
     embeddable widgets, both of which are integration work.
   - **Manrope and Caveat**, for when the travel design pack is ported at
     fidelity. Their faces and fallbacks were deliberately left out.
+
+## Customer accounts
+
+Register, sign in, sign out, `me`, confirm an address, resend the link.
+Organization and writer accounts still wait on their dashboards.
+
+One Sanctum guard serves both clients. A browser on a stateful origin gets a
+session cookie and never sees a credential in JavaScript; anything sending
+`device_name` gets a bearer token instead. `/auth/logout` deletes only the
+token that was used, so signing out on a phone does not sign out the tablet.
+
+Verification is a sha256 token on the user row, not a Laravel signed URL: the
+page that spends it is on the Nuxt origin, which cannot verify our signature.
+Issuing a new token invalidates the old one, spending it clears it, and it
+expires after 24 hours. Resends are limited to one a minute.
+
+### Two traps
+
+  - **SSR has no Origin header.** `EnsureFrontendRequestsAreStateful` decides
+    whether to honour a session cookie by matching Origin or Referer against
+    `SANCTUM_STATEFUL_DOMAINS`, and a fetch from the Nuxt server sends neither,
+    so every authenticated page rendered logged-out and flipped on hydration.
+    `useApi` now sets `Origin` to `siteUrl` on server-side requests. The site's
+    host must therefore be in `SANCTUM_STATEFUL_DOMAINS` in every environment.
+  - **A test's guards outlive its requests.** Sanctum's guard is a
+    `RequestGuard`, which caches its user for the life of the instance, and in
+    a test that instance spans requests - so a caller stayed authenticated after
+    signing out. `TestCase::forgetGuards()` drops them, as a real request
+    boundary does.
+
+Still to come: Google and Apple sign-in (the columns and the unique indexes are
+in place), password reset, rate alerts, and the API keys page.
