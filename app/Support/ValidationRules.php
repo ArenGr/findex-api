@@ -17,4 +17,16 @@ class ValidationRules
     {
         return app()->environment('testing') ? 'email' : 'email:rfc,dns';
     }
+
+    /**
+     * A password rule set. Length over composition rules: a long passphrase
+     * beats a short one with a symbol bolted on, and `uncompromised` rejects
+     * anything already in a public breach corpus.
+     */
+    public static function password(): \Illuminate\Validation\Rules\Password
+    {
+        $rule = \Illuminate\Validation\Rules\Password::min(10);
+
+        return app()->environment('testing') ? $rule : $rule->uncompromised();
+    }
 }

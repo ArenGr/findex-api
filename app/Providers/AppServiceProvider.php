@@ -25,6 +25,12 @@ class AppServiceProvider extends ServiceProvider
             \App\Domain\Travel\Notifications\LogPartnerNotifier::class,
         );
 
+        // Mail is real; MAIL_MAILER decides whether it leaves the machine.
+        $this->app->bind(
+            \App\Domain\Accounts\Notifications\VerificationMailer::class,
+            \App\Domain\Accounts\Notifications\MailVerificationMailer::class,
+        );
+
         /*
          * Insurance pricing. Unavailable until the live source is migrated
          * with the rest of the outbound integrations - it creates a draft
