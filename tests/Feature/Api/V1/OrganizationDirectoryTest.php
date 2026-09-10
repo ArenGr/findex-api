@@ -170,11 +170,7 @@ class OrganizationDirectoryTest extends TestCase
         $this->assertSame(['agency-b'], $similar);
     }
 
-    /**
-     * The home page's "top rated" list asks for this. Without it the list is
-     * the first few rows of an unreviewed directory ordered by a null rating,
-     * which is not a ranking of anything.
-     */
+    /** Without this, "top rated" is an unreviewed directory ordered by null. */
     public function test_the_directory_can_be_limited_to_reviewed_organizations(): void
     {
         $reviewed = Organization::factory()->create(['slug' => 'reviewed']);

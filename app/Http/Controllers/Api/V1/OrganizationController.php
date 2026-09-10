@@ -43,17 +43,8 @@ class OrganizationController extends ApiController
             ->withRatingStats()
             ->when($validated['type'] ?? null, fn ($query, $type) => $query->where('type', $type))
             ->when($search !== '', fn ($query) => $query->where('name', 'like', '%'.$search.'%'))
-            /*
-             * `rated` asks for organizations somebody has actually reviewed.
-             * Without it a "top rated" list is just the first few rows of an
-             * unreviewed directory, ordered by a null rating.
-             *
-             * whereHas(), not having('reviews_count', '>', 0): reviews_count is
-             * a withCount() subquery alias rather than a real GROUP BY
-             * aggregate, and MySQL's relaxed SQL mode is the only reason HAVING
-             * against it ever worked - SQLite rejects it outright. whereHas()
-             * compiles to a portable WHERE EXISTS and needs no such leniency.
-             */
+            // whereHas(), not having() on the withCount alias: that alias is
+            // a subquery select, and SQLite rejects HAVING against it.
             ->when($validated['rated'] ?? false, fn ($query) => $query->whereHas('reviews'))
             ->orderByDesc('reviews_avg_rating')
             ->orderByDesc('reviews_count')
