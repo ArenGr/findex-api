@@ -25,8 +25,6 @@ class BankProductController extends ApiController
     ];
 
     /**
-     * The categories currently switched on.
-     *
      * GET /api/v1/banks/categories
      *
      * Published as data rather than hard-coded in the frontend so the nav, the
@@ -38,10 +36,8 @@ class BankProductController extends ApiController
         $enabled = array_values(array_intersect(self::CATEGORIES, FeatureToggle::enabledKeys()));
 
         return response()->json([
-            'data' => array_map(fn (string $slug) => [
+            'data' => array_map(fn(string $slug) => [
                 'slug' => $slug,
-                // Which ones have a real feature behind them rather than a
-                // placeholder page. Only mortgages does, so far.
                 'has_data' => $slug === 'mortgages',
             ], $enabled),
             'meta' => ['known' => self::CATEGORIES],
